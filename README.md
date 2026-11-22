@@ -3,8 +3,8 @@
 Tianbot T110 阿克曼小车的 ROS 2 源码，从 RDK X5（Ubuntu 22.04 + ROS 2 Humble）迁移到
 犀牛派 RhinoPi IQ8（Ubuntu 24.04 + ROS 2 Jazzy）。
 
-本仓库只包含**车辆 ROS 2 软件**：驱动、底盘通信、传感器、TF、导航与远程桥接。
-不含内部验收文档、场地地图、部署配置和任何凭据。
+本仓库包含**车辆 ROS 2 软件**、**移植验收标准**与**车端部署配置**。
+不含场地地图、实车数据采集、任何凭据。
 
 ## 包结构
 
@@ -21,6 +21,16 @@ Tianbot T110 阿克曼小车的 ROS 2 源码，从 RDK X5（Ubuntu 22.04 + ROS 2
 | `twist_to_ackermann` | `cmd_vel` → Ackermann 指令转换 |
 | `webrtc_ros_bridge` | WebRTC 视频/遥测桥接 |
 | `tf2_web_republisher_py` | TF 转 WebSocket，供前端使用 |
+
+其他目录：
+
+| 路径 | 内容 |
+| --- | --- |
+| `docs/porting-baseline.md` | T110 的能力包络：38 份实车报告、9 台车、3827 条测量统计出的参数区间与物理硬边界。用它判断移植结果是否合理。 |
+| `docs/porting-acceptance.md` | 移植验收清单：P0 平台基础 / P1 传感器 / P2 运动能力 / P3 诊断能力 / P4 系统服务，逐项含判据与失败含义。 |
+| `deploy/udev/` | 底盘串口按 CP2102 序列号绑定为 `/dev/tianbot_base`，并屏蔽 ModemManager 探测。 |
+| `deploy/systemd/` | FPV 视频：`live777` WebRTC SFU + `ffmpeg-whip` 推流。 |
+| `deploy/ros2env.sh` | 车辆环境变量（ROS_DOMAIN_ID、串口号、车型、雷达型号）。 |
 
 ## 相对上游的移植改动
 
@@ -127,7 +137,10 @@ ros2 launch lakibeam1 lakibeam1_scan.launch.py
    是 `yaw=π`。本仓库按 URDF/richbeam 取 0，**需在实车上用「前方放障碍物、
    观察 `/scan` 回波角度」确认**。若确为倒装，应同时修正 URDF。
 5. **未完成实车落地验收**。速度跟踪、转向标定、整圈打滑率等需要在 ≥4×4 m
-   平整场地实测，不属于本仓库能保证的范围。
+   平整场地实测，不属于本仓库能保证的范围。`docs/porting-acceptance.md` 中
+   P2-2（转向标定）、P2-3（转圈互校）、P3（诊断能力）引用的辅助工具
+   （`steer_calib.py`、`space_probe.py`、`expected_slip()`、`baseline.yaml`、
+   `tb-verify`）目前未随仓库提供，这几项暂无法按原样执行。
 
 ## 许可
 

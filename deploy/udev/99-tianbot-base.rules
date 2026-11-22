@@ -1,0 +1,9 @@
+# CP2102 底盘串口（T110 使用）
+# idVendor=10c4 idProduct=ea60 serial=1001，按序列号绑定，避免插拔顺序变化
+# ID_MM_DEVICE_IGNORE：阻止 ModemManager 探测此串口
+#   MM 会周期性打开 ttyUSB 设备发送 AT 指令探测是否为调制解调器，
+#   这会抢占串口、覆盖 termios（实测 c_iflag 被改成 IXOFF）、
+#   并注入非协议字节，表现为间歇性 BCC error
+SUBSYSTEM=="tty", SUBSYSTEMS=="usb", ATTRS{idVendor}=="10c4", ATTRS{idProduct}=="ea60", \
+  ATTRS{serial}=="1001", MODE:="0666", GROUP:="dialout", \
+  ENV{ID_MM_DEVICE_IGNORE}="1", SYMLINK+="tianbot_base"

@@ -1,0 +1,22 @@
+[Unit]
+StartLimitIntervalSec=0
+Description=Tianracer FPV - push camera to live777 via WHIP
+After=network-online.target live777.service
+Wants=live777.service
+
+[Service]
+Type=simple
+# /dev/video2 = UVC 相机（避免与其他占用 video0 的服务冲突）
+# 参数：640x480@30, x264 baseline CBR 800k, 零延迟调优
+ExecStart=/usr/local/bin/ffmpeg -hide_banner -loglevel warning \
+  -f v4l2 -video_size 640x480 -framerate 30 -i /dev/video2 \
+  -c:v libx264 -profile:v baseline -level 3.0 -pix_fmt yuv420p \
+  -b:v 800k -maxrate 800k -minrate 800k -bufsize 400k \
+  -g 15 -keyint_min 15 -preset ultrafast -tune zerolatency \
+  -x264-params "nal-hrd=cbr:force-cfr=1:no-scenecut=1:rc-lookahead=0" \
+  -flags +global_header -f whip http://localhost:7777/whip/tianbot-demo
+Restart=always
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,14 @@
+[Unit]
+Description=A very simple, high performance, edge WebRTC SFU
+Requires=network-online.target
+After=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=/etc/live777
+ExecStart=/usr/bin/live777 -c /etc/live777/live777.toml
+Restart=on-failure
+RestartSec=5s
+
+[Install]
+WantedBy=multi-user.target
