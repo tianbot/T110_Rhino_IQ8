@@ -5,5 +5,16 @@
   <description>Tianracer is a meta-package for tianbot racecar</description>
   <maintainer email="tianb03@hotmail.com">Tian Bo</maintainer>
   <license>GPLv3</license>
-  <export></export>
+
+  <!-- 元包：声明 ament_cmake，否则 colcon 会退回默认的 ros.catkin 类型，
+       在 Jazzy 下无法识别 -->
+  <buildtool_depend>ament_cmake</buildtool_depend>
+  <exec_depend>tianbot_core</exec_depend>
+  <exec_depend>tianracer_bringup</exec_depend>
+  <exec_depend>tianracer_core</exec_depend>
+  <exec_depend>tianracer_description</exec_depend>
+
+  <export>
+    <build_type>ament_cmake</build_type>
+  </export>
 </package>

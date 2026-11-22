@@ -67,6 +67,12 @@ void *Serial::serial_recv(void *p)
 
     while (pThis->running_)
     {
+        // close() 最多等 2 秒；若线程卡在 recv_cb_ 里没及时退出，
+        // close() 仍会把 fd_ 置 -1。此时 FD_SET(-1) 是未定义行为。
+        if (pThis->fd_ < 0)
+        {
+            break;
+        }
         memset(recvbuff, 0, sizeof(recvbuff));
         timeout.tv_sec = 1;
         timeout.tv_usec = 0;
@@ -75,8 +81,12 @@ void *Serial::serial_recv(void *p)
         ready = select(pThis->fd_ + 1, &rfds, NULL, NULL, &timeout);
         if (ready < 0)
         {
+            if (!pThis->running_)
+            {
+                break;   // 正常的关闭流程，不是错误
+            }
             perror("select");
-            return NULL;
+            break;
         }
         else if (ready == 0)
         {
@@ -92,6 +102,8 @@ void *Serial::serial_recv(void *p)
             pThis->recv_cb_(recvbuff, recvlen);
         }
     }
+
+    pThis->thread_exited_ = true;
     return NULL;
 }
 
@@ -253,6 +265,7 @@ bool Serial::open(void *cfg, recv_cb cb)
     pthread_attr_t attr;
     struct serial_cfg *pcfg = (struct serial_cfg *)cfg;
     recv_thread_ = 0;
+    thread_exited_ = false;   // 复位，避免上一次的退出标志影响本次
 
     // 句柄检查
     if (NULL == pcfg->device || NULL == cb)
@@ -297,14 +310,22 @@ bool Serial::open(void *cfg, recv_cb cb)
     return true;
 
 error:
+    // 线程是 DETACHED 属性创建的，pthread_join 是未定义行为，会崩溃。
+    // 正确流程：置 running_=0 让线程自己退出，再关 fd。
     running_ = 0;
+    if (0 != recv_thread_)
+    {
+        for (int i = 0; i < 200; ++i)
+        {
+            if (thread_exited_) break;
+            usleep(10000);
+        }
+        recv_thread_ = 0;
+    }
     if (fd_ > 0)
     {
         ::close(fd_);
-    }
-    if (0 != recv_thread_)
-    {
-        pthread_join(recv_thread_, NULL);
+        fd_ = -1;
     }
     return false;
 }
@@ -336,15 +357,42 @@ int Serial::send(uint8_t *data, int len)
 
 void Serial::close(void)
 {
+    // 关闭顺序很关键，写反会导致 SIGSEGV：
+    //   1) 先把 running_ 置 0，通知接收线程退出循环
+    //   2) 线程是 PTHREAD_CREATE_DETACHED 创建的，不能 pthread_join
+    //      （对 detached 线程 join 是未定义行为，可能直接崩溃）
+    //      改为轮询等待它自己退出，最多等 ~2 秒（select 超时是 1 秒）
+    //   3) 线程确认退出后再 ::close(fd_)，否则线程还在 select/read 里用
+    //      一个已关闭的 fd 号，而该 fd 号可能已被别的线程复用
     running_ = 0;
+
+    if (0 != recv_thread_)
+    {
+        for (int i = 0; i < 200; ++i)
+        {
+            if (thread_exited_)
+            {
+                break;
+            }
+            usleep(10000);   // 10 ms
+        }
+        recv_thread_ = 0;
+    }
+
     if (fd_ > 0)
     {
         ::close(fd_);
+        fd_ = -1;
     }
-    if (0 != recv_thread_)
-    {
-        pthread_join(recv_thread_, NULL);
-    }
+}
+
+// 必须显式初始化所有成员。
+// 原代码没有构造函数，fd_ / running_ / recv_thread_ / recv_cb_ 都是未初始化的
+// 垃圾值。最危险的后果：析构时 close() 里 `if (fd_ > 0) ::close(fd_)` 可能
+// 关掉一个随机的文件描述符，破坏其它组件，表现为随机的 SIGSEGV。
+Serial::Serial()
+    : recv_thread_(0), running_(0), thread_exited_(false), recv_cb_(nullptr), fd_(-1)
+{
 }
 
 Serial::~Serial(void)

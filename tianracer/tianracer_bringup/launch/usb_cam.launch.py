@@ -57,10 +57,11 @@ remappings = [
 
 def generate_launch_description():
     pkg_share = get_package_share_directory("tianracer_bringup")
-    param_path = os.path.join(pkg_share, 'param', 'camera_params_1.yaml')
+    param_path = os.path.join(pkg_share, 'param', 'camera_param_1.yaml')
 
     namespace = LaunchConfiguration('namespace')
     frame_id = LaunchConfiguration('frame_id')
+    video_device = LaunchConfiguration('video_device')
     ld = LaunchDescription()
 
     declare_namespace_cmd = DeclareLaunchArgument(
@@ -74,6 +75,15 @@ def generate_launch_description():
         default_value=default_frame_id,
         description='Whether to apply a namespace to the sensor topic frame_id'
     )
+
+    # video_device 允许覆盖 yaml 里的 /dev/video0。
+    # 板上 /dev/video0 可能被系统服务占用，实际可用的相机是 /dev/video2，
+    # 所以板上启动时传 video_device:=/dev/video2。
+    declare_video_device_cmd = DeclareLaunchArgument(
+        'video_device',
+        default_value='/dev/video0',
+        description='UVC 设备节点，覆盖 camera_param_1.yaml 中的 video_device'
+    )
     
     camera_nodes = [
         Node(
@@ -83,6 +93,7 @@ def generate_launch_description():
             parameters=[
                 param_path, {
                 'frame_id': frame_id,
+                'video_device': video_device,
             }],
             remappings=remappings
         )
@@ -91,5 +102,6 @@ def generate_launch_description():
     camera_group = GroupAction(camera_nodes)
     ld.add_action(declare_namespace_cmd)
     ld.add_action(declare_frame_id_cmd)
+    ld.add_action(declare_video_device_cmd)
     ld.add_action(camera_group)
     return ld

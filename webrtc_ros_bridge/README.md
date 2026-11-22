@@ -96,7 +96,7 @@ source install/setup.bash
 
 ```yaml
 server:
-  host: "<media-server-host>"  # 你的媒体服务器地址
+  host: "192.168.1.100"  # 你的媒体服务器地址
   port: 7777
   protocol: "http"
 

@@ -175,7 +175,14 @@ TianbotChasis::TianbotChasis(const std::shared_ptr<rclcpp::Node> & node)
     imu_pub_ = node->create_publisher<sensor_msgs::msg::Imu>("imu", 1);
     uwb_pub_ = node->create_publisher<geometry_msgs::msg::Pose2D>("uwb", 1);
     voltage_pub_ = node->create_publisher<std_msgs::msg::Float32>("voltage", 1);
-    tf_broadcaster_ = std::make_shared<tf2_ros::TransformBroadcaster>(node);
+    // 按需创建：publish_tf_ 为 false 时（本车默认，odom->base_link 由 EKF 发），
+    // 只要能构造出 TransformBroadcaster，DDS 层就会注册一个 /tf 发布者声明，
+    // 于是 ros2 topic info /tf 会报「2 个 publisher」，排查 TF 冲突时被误导。
+    // 只在真的要发 TF 时才建对象，诊断输出才和设备实际行为一致。
+    if (publish_tf_)
+    {
+        tf_broadcaster_ = std::make_shared<tf2_ros::TransformBroadcaster>(node);
+    }
     publisher_init_done = true;
 
     odom_tf_.header.frame_id = odom_frame_;

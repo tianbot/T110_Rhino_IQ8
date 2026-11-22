@@ -24,7 +24,10 @@
 
 #include "vector_pursuit_controller/vector_pursuit_controller.hpp"
 #include "angles/angles.h"
-#include "nav2_core/exceptions.hpp"
+// Humble -> Jazzy API 变更：nav2_core/exceptions.hpp 在 Jazzy 中被拆分。
+// 本文件实际抛的是 nav2_core::PlannerException，对应 planner_exceptions.hpp
+// （ControllerException 在 controller_exceptions.hpp，本文件未使用）。
+#include "nav2_core/planner_exceptions.hpp"
 #include "nav2_util/node_utils.hpp"
 #include "nav2_costmap_2d/costmap_filters/filter_values.hpp"
 
@@ -881,8 +884,10 @@ nav_msgs::msg::Path VectorPursuitController::transformGlobalPlan(
   // Find points up to max_transform_dist so we only transform them.
   auto transformation_end = std::find_if(
     transformation_begin, global_plan_.poses.end(),
-    [&](const auto & pose) {
-      return euclidean_distance(pose, robot_pose) > max_costmap_extent;
+    [&](const auto & plan_pose) {
+      // 原参数名 pose 与外部函数参数 `const PoseStamped & pose` 重名，
+      // GCC 13 + nav2 的 -Werror=shadow 会直接报错，故改名。
+      return euclidean_distance(plan_pose, robot_pose) > max_costmap_extent;
     });
 
   // Lambda to transform a PoseStamped from global frame to local

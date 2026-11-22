@@ -63,39 +63,12 @@ bt_navigator:
     # nav2_bt_navigator/navigate_to_pose_w_replanning_and_recovery.xml
     # nav2_bt_navigator/navigate_through_poses_w_replanning_and_recovery.xml
     # They can be set here or via a RewrittenYaml remap from a parent launch file to Nav2.
-    plugin_lib_names:
-    - nav2_compute_path_to_pose_action_bt_node
-    - nav2_compute_path_through_poses_action_bt_node
-    - nav2_follow_path_action_bt_node
-    - nav2_back_up_action_bt_node
-    - nav2_spin_action_bt_node
-    - nav2_wait_action_bt_node
-    - nav2_clear_costmap_service_bt_node
-    - nav2_is_stuck_condition_bt_node
-    - nav2_goal_reached_condition_bt_node
-    - nav2_goal_updated_condition_bt_node
-    - nav2_initial_pose_received_condition_bt_node
-    - nav2_reinitialize_global_localization_service_bt_node
-    - nav2_rate_controller_bt_node
-    - nav2_distance_controller_bt_node
-    - nav2_speed_controller_bt_node
-    - nav2_truncate_path_action_bt_node
-    - nav2_goal_updater_node_bt_node
-    - nav2_recovery_node_bt_node
-    - nav2_pipeline_sequence_bt_node
-    - nav2_round_robin_node_bt_node
-    - nav2_transform_available_condition_bt_node
-    - nav2_time_expired_condition_bt_node
-    - nav2_distance_traveled_condition_bt_node
-    - nav2_single_trigger_bt_node
-    - nav2_goal_updated_controller_bt_node
-    - nav2_is_battery_low_condition_bt_node
-    - nav2_navigate_through_poses_action_bt_node
-    - nav2_navigate_to_pose_action_bt_node
-    - nav2_remove_passed_goals_action_bt_node
-    - nav2_planner_selector_bt_node
-    - nav2_controller_selector_bt_node
-    - nav2_goal_checker_selector_bt_node
+    # 注意（2026-11-22 实测）：Jazzy 的 nav2_behavior_tree 会依据
+    # plugins_list.hpp 的 BT_BUILTIN_PLUGINS 自动注册全部内置 BT 节点。
+    # 此处再列一遍内置节点名会触发
+    #   FATAL: ID [ComputePathToPose] already registered -> 段错误
+    # 因此本文件不设置 plugin_lib_names；仅在需要第三方自定义 BT 节点时
+    # 才列出，且绝不能包含任何 nav2_* 内置名。
 
 bt_navigator_rclcpp_node:
   ros__parameters:
@@ -129,7 +102,7 @@ controller_server:
     FollowPath:
       plugin: "vector_pursuit_controller::VectorPursuitController"
       k: 5.0
-      desired_linear_vel: 0.5
+      desired_linear_vel: 0.15
       min_turning_radius: 0.25
       lookahead_dist: 1.0
       min_lookahead_dist: 0.5
@@ -271,7 +244,7 @@ planner_server:
     expected_planner_frequency: 20.0
     planner_plugins: ["GridBased"]
     GridBased:
-      plugin: "nav2_theta_star_planner/ThetaStarPlanner" # In Iron and older versions, "/" was used instead of "::"
+      plugin: "nav2_theta_star_planner::ThetaStarPlanner" # In Iron and older versions, "/" was used instead of "::"
       how_many_corners: 8
       w_euc_cost: 1.0
       w_traversal_cost: 2.0

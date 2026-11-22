@@ -47,6 +47,7 @@ struct serial_cfg {
 class Serial : public CommInterface
 {
 public:
+    Serial();
     bool open(void *cfg, recv_cb cb) override;
     int send(uint8_t *data, int len) override;
     void close(void) override;
@@ -55,11 +56,12 @@ public:
 private:
     bool config(int speed, int flow_ctrl, int databits, int stopbits,
                 int parity);
-    pthread_t recv_thread_;
+    pthread_t recv_thread_ = 0;
     static void *serial_recv(void *p);
-    int running_;
+    volatile int running_ = 0;
+    volatile bool thread_exited_ = false;
     recv_cb recv_cb_;
-    int fd_;
+    int fd_ = -1;
 };
 
 #endif

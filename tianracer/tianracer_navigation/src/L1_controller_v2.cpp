@@ -39,7 +39,12 @@ along with tianbot_racecar.  If not, see <http://www.gnu.org/licenses/>.
 // add new hpp
 #include <tf2_ros/buffer.h>
 #include <memory>
-#include <tf2_geometry_msgs/tf2_geometry_msgs.h>
+// Humble 用 .h，Jazzy 改名为 .hpp
+#ifdef BUILD_BEFORE_HUMBLE
+  #include <tf2_geometry_msgs/tf2_geometry_msgs.h>
+#else
+  #include <tf2_geometry_msgs/tf2_geometry_msgs.hpp>
+#endif
 
 #define PI 3.14159265358979
 

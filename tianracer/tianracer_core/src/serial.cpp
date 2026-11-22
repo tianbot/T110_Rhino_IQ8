@@ -60,6 +60,12 @@ void *Serial::serial_recv(void *p)
     Serial *pThis = (Serial *)p;
     while (pThis->running_)
     {
+        // close() 最多等 2 秒；若线程卡在 recv_cb_ 里没及时退出，
+        // close() 仍会把 fd_ 置 -1。此时 FD_SET(-1) 是未定义行为。
+        if (pThis->fd_ < 0)
+        {
+            break;
+        }
         memset(recvbuff, 0, sizeof(recvbuff));
 
         if ((recvlen = read(pThis->fd_, recvbuff, sizeof(recvbuff))) == -1)
@@ -69,6 +75,8 @@ void *Serial::serial_recv(void *p)
         }
         pThis->recv_cb_(recvbuff, recvlen);
     }
+
+    pThis->thread_exited_ = true;
     return NULL;
 }
 
@@ -224,12 +232,27 @@ bool Serial::config(int speed, int flow_ctrl, int databits, int stopbits,
     return true;
 }
 
+// 原代码没有构造函数也没有析构函数：
+//   - 成员 fd_/running_/recv_thread_/recv_cb_ 全是未初始化的垃圾值
+//   - 析构时不会 close()，fd 和接收线程都会泄漏
+// 两者叠加会导致随机的 SIGSEGV（close 一个垃圾 fd 号）。
+Serial::Serial()
+    : recv_thread_(0), running_(0), thread_exited_(false), fd_(-1)
+{
+}
+
+Serial::~Serial(void)
+{
+    close();
+}
+
 bool Serial::open(const char *device, int rate, int flow_ctrl, int databits,
                   int stopbits, int parity, serial_recv_cb cb)
 {
     int ret;
     pthread_attr_t attr;
     recv_thread_ = 0;
+    thread_exited_ = false;
     DBG_LOG_TRACE("open serial %s ...", device);
     //句柄检查
     if (NULL == device || NULL == cb)
@@ -277,13 +300,19 @@ bool Serial::open(const char *device, int rate, int flow_ctrl, int databits,
 
 error:
     running_ = 0;
+    if (0 != recv_thread_)
+    {
+        for (int i = 0; i < 200; ++i)
+        {
+            if (thread_exited_) break;
+            usleep(10000);
+        }
+        recv_thread_ = 0;
+    }
     if (fd_ > 0)
     {
         ::close(fd_);
-    }
-    if (0 != recv_thread_)
-    {
-        pthread_join(recv_thread_, NULL);
+        fd_ = -1;
     }
     return false;
 }
@@ -316,13 +345,31 @@ int Serial::send(uint8_t *data, int len)
 
 void Serial::close(void)
 {
+    // 关闭顺序很关键，写反会导致 SIGSEGV：
+    //   1) 先把 running_ 置 0，通知接收线程退出循环
+    //   2) 线程是 PTHREAD_CREATE_DETACHED 创建的，不能 pthread_join
+    //      （对 detached 线程 join 是未定义行为，可能直接崩溃）
+    //      改为轮询等待它自己退出，最多等 ~2 秒（select 超时是 1 秒）
+    //   3) 线程确认退出后再 ::close(fd_)，否则线程还在 select/read 里用
+    //      一个已关闭的 fd 号，而该 fd 号可能已被别的线程复用
     running_ = 0;
+
+    if (0 != recv_thread_)
+    {
+        for (int i = 0; i < 200; ++i)
+        {
+            if (thread_exited_)
+            {
+                break;
+            }
+            usleep(10000);   // 10 ms
+        }
+        recv_thread_ = 0;
+    }
+
     if (fd_ > 0)
     {
         ::close(fd_);
-    }
-    if (0 != recv_thread_)
-    {
-        pthread_join(recv_thread_, NULL);
+        fd_ = -1;
     }
 }

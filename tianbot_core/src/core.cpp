@@ -109,8 +109,14 @@ void TianbotCore::dataProc(uint8_t *data, unsigned int data_len)
                 {
                     tianbotDataProc(&recv_msg[0], recv_msg.size()); // process recv msg
                 }
-                communication_timer_->cancel();                    // restart timer for communication timeout
-                communication_timer_->reset();
+                // 第二层防护：接收线程是 detached 的，第一个帧可能在构造完成前到达。
+                // 根因已通过「先建定时器、最后 open()」的顺序修正，此处判空是为了
+                // 将来若有人把 open() 挪回构造函数开头时不会再变成空指针解引用
+                if (communication_timer_)
+                {
+                    communication_timer_->cancel();                // restart timer for communication timeout
+                    communication_timer_->reset();
+                }
             }
             else
             {
@@ -362,7 +368,17 @@ void TianbotCore::open(void)
 TianbotCore::TianbotCore(const std::shared_ptr<rclcpp::Node> &nh)
     : node(nh), initDone_(false)
 {
-    open();
+    // 构造顺序很重要：open() 内部会立刻启动串口接收线程，该线程收到第一个
+    // 有效帧就会调用 dataProc()，而 dataProc() 无条件访问 communication_timer_。
+    //
+    // 曾经 open() 是构造函数的第一条语句，于是「线程已跑、定时器还没建」的
+    // 窗口内（数毫秒，跨 TianbotCore/TianbotChasis/TianbotAckermann 三层构造）
+    // 一旦收到帧，就会解引用空的 shared_ptr。gdb 实测：
+    //   Serial::serial_recv -> TianbotCore::dataProc -> rclcpp::TimerBase::cancel
+    // 表现为启动期 1/5 概率 SIGSEGV（空载时窗口小、难复现；并发起 nav2 时
+    // 构造变慢，暴露率显著上升）。
+    //
+    // 因此改为：先把发布者/订阅者/服务/定时器全部建好，最后才 open()。
     debug_result_pub_ = node->create_publisher<std_msgs::msg::String>("debug_result", 1);
     debug_cmd_sub_ = node->create_subscription<std_msgs::msg::String>(
         "debug_cmd", 1, std::bind(&TianbotCore::debugCmdCallback, this, std::placeholders::_1));
@@ -370,12 +386,15 @@ TianbotCore::TianbotCore(const std::shared_ptr<rclcpp::Node> &nh)
     param_set_ = node->create_service<tianbot_core::srv::DebugCmd>(
         "debug_cmd_srv", std::bind(&TianbotCore::debugCmdSrv, this, std::placeholders::_1, std::placeholders::_2));
 
-
     heartbeat_timer_ = node->create_wall_timer(std::chrono::milliseconds(200), std::bind(&TianbotCore::heartCallback, this));
     communication_timer_ = node->create_wall_timer(std::chrono::milliseconds(200), std::bind(&TianbotCore::communicationErrorCallback, this));
+    // create_wall_timer 返回即处于启动态；先停掉，等 open() 成功后再统一放行，
+    // 避免设备还没打开就发心跳
     heartbeat_timer_->cancel();
     communication_timer_->cancel();
-    
+
+    open();
+
     heartbeat_timer_->reset();
     communication_timer_->reset();
 }

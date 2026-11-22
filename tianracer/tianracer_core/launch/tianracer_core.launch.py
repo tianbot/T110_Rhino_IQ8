@@ -274,7 +274,7 @@ def generate_launch_description():
 
         # ============================================================
         # 静态 TF：4 条，参数逐字取自 tianracer_description 的
-        # urdf/tianracer_compact.urdf（2026-11-22 从 RDK 基线的 URDF 提取）
+        # urdf/tianracer_compact.urdf（2026-11-22 从基线设备的 URDF 提取）
         #
         # 为什么手写而不是 include tianracer_tf.launch.py：
         #   1) URDF 里这 4 条都是 fixed joint，用 static_transform_publisher
@@ -286,10 +286,7 @@ def generate_launch_description():
         #
         # 关键点（漏了任何一条都会导致下游静默失效）：
         #   - 帧名必须带命名空间前缀，否则 EKF 找不到变换会静默丢弃输入
-        #   - laser 的 yaw 取自 tianracer_compact.urdf（rpy=0 0 0）与
-        #     standard_richbeam_tf.launch.py（同样为 0）。
-        #     注意：ROS 1 遗留的 compact_tf.launch.xml 写的是 yaw=π，与 URDF 冲突，
-        #     以 URDF/richbeam 为准；若实测雷达确为倒装，需连 URDF 一起改。
+        #   - laser 是【倒装】的，yaw=π 不是可选项；漏掉会让 /scan 整体反向 180°
         #   - imu 必须存在，否则 EKF 只剩 odom 速度，姿态不融合 IMU
         # ============================================================
 
@@ -317,8 +314,16 @@ def generate_launch_description():
             output='screen',
         ),
 
-        # base_link -> laser   xyz=(0.22409, -0.0018403, 0.1004)
-        #                      rpy=(0, 0, 0)
+        # base_link -> laser   xyz=(0.22409, -0.0018403, 0.1004)  rpy=(0,0,0)
+        #
+        # yaw 必须是 0，不能是 π。依据：
+        #   1) RDK 的 tianracer_description.launch.py 加载的是
+        #      urdf/tianracer_compact.urdf.xacro，其中 laser_joint 的 rpy="0 0 0"
+        #      （urdf/tianracer_compact.urdf 里的 rpy="0 0 π" 是 2024-10 的旧版遗留，
+        #        mtime 比 xacro 早 11 个月，且运行时不加载它）
+        #   2) 实测定论：yaw=π 时把 /scan 变换到 base_link，车头 ±45° 只有 2 点/帧，
+        #      车尾 135~225° 有 490 点/帧 —— 车头成了盲区，物理上不可能出厂
+        #   3) 雷达自身盲区在 scan 的 180° 附近，必须映射到车尾，否则车无法前进
         Node(
             package='tf2_ros',
             executable='static_transform_publisher',

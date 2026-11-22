@@ -42,6 +42,8 @@ typedef function<void(uint8_t *data, unsigned int data_len)> serial_recv_cb;
 class Serial
 {
 public:
+    Serial();
+    ~Serial();
     bool open(const char *device, int rate, int flow_ctrl, int databits,
               int stopbits, int parity, serial_recv_cb cb);
     int send(uint8_t *data, int len);
@@ -50,11 +52,15 @@ public:
 private:
     bool config(int speed, int flow_ctrl, int databits, int stopbits,
                 int parity);
-    pthread_t recv_thread_;
+    pthread_t recv_thread_ = 0;
     static void *serial_recv(void *p);
-    int running_;
+    volatile int running_ = 0;
+    volatile bool thread_exited_ = false;
+    // recv_cb_ 不显式写 `= nullptr`：boost::function 没有接受 nullptr 的构造函数
+    // （试过，编译报 “expression cannot be used as a function”）。
+    // 它自身的默认构造函数已经是空状态，is_empty() 为 true，无需额外初始化。
     serial_recv_cb recv_cb_;
-    int fd_;
+    int fd_ = -1;
 };
 
 #endif

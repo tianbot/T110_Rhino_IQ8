@@ -1,0 +1,8 @@
+# 统一使用 LF，避免 Windows/设备之间换行符反复改动
+* text=auto eol=lf
+*.png binary
+*.jpg binary
+*.STL binary
+*.stl binary
+*.deb binary
+*.tgz binary

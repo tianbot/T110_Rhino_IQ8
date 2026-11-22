@@ -25,7 +25,9 @@
 #define DEFAULT_ODOM_FRAME "odom"
 #define DEFAULT_IMU_FRAME "imu_link"
 
-#define DEFAULT_PUBLISH_TF true
+// 本车所有路径都由 EKF (robot_localization) 发布 odom->base_link，
+// 底盘节点不应重复发布。默认改 false，避免直接 ros2 run 时与 EKF 抢 TF。
+#define DEFAULT_PUBLISH_TF false
 
 using namespace std;
 
@@ -42,11 +44,14 @@ private:
     rclcpp::Clock::SharedPtr clock_;
     geometry_msgs::msg::TransformStamped odom_tf_;
     std::shared_ptr<tf2_ros::TransformBroadcaster> tf_broadcaster_;
-    bool publish_tf_;
-    std::string base_frame_;
-    std::string odom_frame_;
-    std::string imu_frame_;
-    bool publisher_init_done;
+    // in-class 默认值：publish_tf_ 目前依赖 get_parameter 赋值，
+    // 参数未声明时 Jazzy 会抛异常而不是返回 false，那时构造函数已经中断，
+    // 给默认值是防止将来改用其他读取方式后读到栈上的未定义值
+    bool publish_tf_{DEFAULT_PUBLISH_TF};
+    std::string base_frame_{DEFAULT_BASE_FRAME};
+    std::string odom_frame_{DEFAULT_ODOM_FRAME};
+    std::string imu_frame_{DEFAULT_IMU_FRAME};
+    bool publisher_init_done{false};
     virtual void tianbotDataProc(unsigned char *buf, int len);
 };
 
