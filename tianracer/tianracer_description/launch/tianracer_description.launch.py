@@ -47,8 +47,10 @@ def generate_launch_description():
     use_sim_time = LaunchConfiguration('use_sim_time')
 
     # Declare the launch arguments
+    # 2026-11-24 修正：原文拼成 "namesapce"，而下面 LaunchConfiguration("namespace")
+    # 取的是 "namespace" —— 两边对不上，传进来的 namespace 永远不生效。
     declare_namespace_cmd = DeclareLaunchArgument(
-        "namesapce",
+        "namespace",
         default_value=default_namespace,
         description="robot name [tianracer_No1, tianracer_No2, tianracer_No3, ...].")
     
@@ -96,11 +98,14 @@ def generate_launch_description():
         declare_use_sim_time_cmd,
         
         # launch action
+        # 2026-11-24 修正：Node 的 namespace 原来硬用模块级 default_namespace（只读 env），
+        # 因此 namespace 参数对实际节点完全无效。改用 LaunchConfiguration，
+        # 使它有默认值（env）且可被命令行覆盖。
         Node(
             package='robot_state_publisher',
             executable='robot_state_publisher',
             name='robot_state_publisher',
-            namespace=default_namespace,
+            namespace=namespace,
             output='screen',
             parameters=[{
             'use_sim_time': use_sim_time,
@@ -111,7 +116,7 @@ def generate_launch_description():
             package='joint_state_publisher',
             executable='joint_state_publisher',
             name='joint_state_publisher',
-            namespace=default_namespace,
+            namespace=namespace,
             parameters=[{'use_sim_time': use_sim_time}],
             output='screen',
         ),
@@ -120,7 +125,7 @@ def generate_launch_description():
             package='joint_state_publisher_gui',
             executable='joint_state_publisher_gui',
             name='joint_state_publisher_gui',
-            namespace=default_namespace,
+            namespace=namespace,
             parameters=[{'use_sim_time': use_sim_time}],
             output='screen',
         ),
@@ -129,7 +134,11 @@ def generate_launch_description():
             package="rviz2",
             executable="rviz2",
             name="rviz2",
-            namespace=default_namespace,
+            namespace=namespace,
+            # 已知局限：fixed frame 用的是模块级 default_frame_id（读 env），
+            # 若用 namespace:=xxx 覆盖且同时 use_rviz:=true，rviz 的 fixed frame
+            # 会与实际帧名不一致。无头环境（use_rviz 默认 false）不受影响，
+            # 未修是为了不引入额外的字符串拼接复杂度。
             arguments=['-d', rviz_config_file,
                        '-f', default_frame_id,
             ],

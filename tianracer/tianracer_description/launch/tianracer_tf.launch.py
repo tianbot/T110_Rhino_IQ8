@@ -9,11 +9,13 @@ from launch.substitutions import LaunchConfiguration
 from launch.actions import DeclareLaunchArgument
 from launch.actions import OpaqueFunction
 
-default_namespace = os.environ.get("TIANBOT_NAME", "/")
-default_namespace = f"/" if default_namespace == '' or default_namespace =='/' else default_namespace
+default_namespace = os.environ.get("TIANBOT_NAME", "")
+# 2026-11-24 修正：原来空值被替换成 "/"，会把这个值当 prefix 传给 xacro，
+# 渲染出 "//base_link" 这类帧名。与 tianracer_description.launch.py 保持一致，
+# 空就是空（无前缀），不要补斜杠。
 default_base = os.environ.get("TIANRACER_BASE", "standard")
 default_lidar = os.environ.get("TIANRACER_LIDAR", "richbeam")
-
+# 启动时打印实际生效的参数，便于排查（原来直接 print 到 stdout，改成只在这里一次）
 print("namespace: {}, base: {}, lidar: {}".format(default_namespace, default_base, default_lidar))
 
 def launch_setup(context, *args, **kwargs):
@@ -33,8 +35,10 @@ def launch_setup(context, *args, **kwargs):
                         'launch', 'tianracer_description.launch.py')
                 ),
                 launch_arguments=[
-                    ('namespace', default_namespace),
-                    ('prefix', default_namespace)
+                    # 2026-11-24 修正：原来传的是模块级 default_namespace，
+                    # 导致命令行传进来的 namespace 根本不生效（传了也用不到）。
+                    ('namespace', namespace),
+                    ('prefix', namespace)
                 ]
             )
         )
@@ -51,7 +55,7 @@ def launch_setup(context, *args, **kwargs):
                         'launch', 'includes', 'standard_richbeam_tf.launch.py')
                 ),
                 launch_arguments=[
-                    ('namespace', default_namespace)
+                    ('namespace', namespace)
                 ]
             ))
         elif 'velodyne' in lidar:
@@ -70,7 +74,9 @@ def generate_launch_description():
 
     declared_args.append(
         DeclareLaunchArgument(
-            "namesapce",
+            # 2026-11-24 修正：原文拼成 "namesapce"，拼错的参数名永远收不到
+            # 命令行传进来的 namespace:=xxx。
+            "namespace",
             default_value=default_namespace,
             description="robot name [tianracer_No1, tianracer_No2, tianracer_No3, ...]."
         )

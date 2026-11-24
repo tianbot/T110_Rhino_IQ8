@@ -2,6 +2,7 @@
 # -*- coding: utf-8 -*-
 
 import rclpy
+from rclpy.executors import ExternalShutdownException
 from rclpy.node import Node
 import math
 from geometry_msgs.msg import Twist
@@ -14,7 +15,13 @@ class CmdVelToAckermann(Node):
         # Declare parameters
         self.declare_parameter('twist_cmd_topic', 'cmd_vel')
         self.declare_parameter('ackermann_cmd_topic', 'ackermann_cmd')
-        self.declare_parameter('wheelbase', 1.0)
+        # 2026-11-24 修正：原来默认 1.0 m，而 T110 实际轴距 0.261 m
+        # （URDF left_steering_hinge x=0.261，后轮 x=0）。
+        # 用 1.0 会让 steering 放大 1.0/0.261 = 3.83 倍：
+        #   指令 omega=0.2、v=0.15 时，正确转角 0.335 rad，用 1.0 算出 0.927 后被夹到 0.7
+        # 实车会急剧转向。本节点被 tianracer_bringup.launch.py 引用，
+        # 而那个 launch 没有 DeclareLaunchArgument 可覆盖，只能改默认值。
+        self.declare_parameter('wheelbase', 0.261)
         
         # Get parameters
         twist_cmd_topic = self.get_parameter('twist_cmd_topic').get_parameter_value().string_value
@@ -56,11 +63,14 @@ class CmdVelToAckermann(Node):
         self.current_steering = self.convert_trans_rot_vel_to_steering_angle(v, omega, self.wheelbase)
         
         # Velocity threshold clamping logic
-        threshold = 0.5
-        if 0 < v < threshold:
-            v = threshold
-        elif -threshold < v < 0:
-            v = -threshold
+        # 2026-11-24 修正：原来 threshold=0.5，把 0~0.5 m/s 的任何速度
+        # 抬到 0.5 m/s（3.3 倍）。nav2 首跑用的是 0.10~0.15，会被放大到 0.5。
+        # 低速是合法工况，不应该被抬到高速；这里改为只做上限保护。
+        max_v = 0.30
+        if v > max_v:
+            v = max_v
+        elif v < -max_v:
+            v = -max_v
         self.current_v = v
 
     def timer_callback(self):
@@ -75,10 +85,20 @@ def main(args=None):
     node = CmdVelToAckermann()
     try:
         rclpy.spin(node)
-    except KeyboardInterrupt:
+    except (KeyboardInterrupt, ExternalShutdownException):
         pass
     finally:
-        node.destroy_node()
+        # 2026-11-24 修正：Ctrl-C 时 SIGINT 常常延迟到 destroy_node() 内部
+        # 才被 Python 抛成 KeyboardInterrupt，退出码变成 -2，
+        # launch 日志里留下一条假 ERROR（“process has died”），
+        # 会和真正的崩溃混在一起，掩盖问题。这里吞掉这个退出期异常。
+        try:
+            node.destroy_node()
+        except KeyboardInterrupt:
+            pass
+        except Exception:
+            # 进程即将退出，destroy 失败无实际影响；不打印以免打断日志。
+            pass
         if rclpy.ok():
             rclpy.shutdown()
 

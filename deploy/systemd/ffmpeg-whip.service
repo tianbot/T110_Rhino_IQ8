@@ -6,14 +6,23 @@ Wants=live777.service
 
 [Service]
 Type=simple
-# /dev/video2 = UVC 相机（避免与其他占用 video0 的服务冲突）
-# 参数：640x480@30, x264 baseline CBR 800k, 零延迟调优
+# /dev/video2 = icspring UVC 相机（video0 被 AidLux cam-server 占用）
+# 参数与 RDK 版本一致：640x480@30, x264 baseline CBR 800k, 零延迟调优
+#
+# 2026-11-24 修正：加 repeat-headers=1。
+# 原因：原来 x264 只在流的第一个 IDR 前输出 SPS/PPS，之后不再重复。
+# WHIP 的接收端（webrtc_ros_bridge）是中途接入的，收不到 SPS/PPS 就
+# 每帧报 "non-existing PPS 0 referenced" / "decode_slice_header error"，
+# 只能靠 PLI 重新要关键帧才勉强解出几帧。
+# 实测症状：/tianracer/camera/image_raw 的帧率在 5.7~24.2 Hz 之间乱跳
+# （相机实际稳定 30 fps），35 秒内 28 次 decode_slice_header error。
+# 加上 repeat-headers=1 后每个 IDR 都自带 SPS/PPS，新接入的接收端可自恢复。
 ExecStart=/usr/local/bin/ffmpeg -hide_banner -loglevel warning \
   -f v4l2 -video_size 640x480 -framerate 30 -i /dev/video2 \
   -c:v libx264 -profile:v baseline -level 3.0 -pix_fmt yuv420p \
   -b:v 800k -maxrate 800k -minrate 800k -bufsize 400k \
   -g 15 -keyint_min 15 -preset ultrafast -tune zerolatency \
-  -x264-params "nal-hrd=cbr:force-cfr=1:no-scenecut=1:rc-lookahead=0" \
+  -x264-params "nal-hrd=cbr:force-cfr=1:no-scenecut=1:rc-lookahead=0:repeat-headers=1" \
   -flags +global_header -f whip http://localhost:7777/whip/tianbot-demo
 Restart=always
 RestartSec=3

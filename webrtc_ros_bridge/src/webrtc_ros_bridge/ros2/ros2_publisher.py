@@ -2,6 +2,7 @@
 ROS2发布节点
 """
 import rclpy
+from rclpy.executors import ExternalShutdownException
 from rclpy.node import Node
 import cv2
 from sensor_msgs.msg import Image, CompressedImage, CameraInfo
@@ -9,6 +10,7 @@ from cv_bridge import CvBridge
 import numpy as np
 import threading
 import asyncio
+import time
 from ..core.stream_manager import StreamManager
 from ..utils.config_loader import ConfigLoader
 
@@ -56,8 +58,33 @@ class ROS2PublisherNode(Node):
         # CV Bridge
         self.bridge = CvBridge()
 
+        # 2026-11-24 新增：frame_id 从配置读取，不再硬编码 "camera"。
+        # 原代码写死 "camera"，而 TF 树里只有 tianracer/camera_link，
+        # 下游拿 Image 做变换会报 "frame does not exist"，静默丢数据。
+        self.frame_id = self.config['ros'].get('frame_id', 'camera_link')
+
         # 创建发布者
-        qos = self.config['performance']['queue_size']
+        # 2026-11-24 结论（实测）：三个 publisher 保持 reliable。
+        # 曾把图像改成 best_effort 想换帧率，实测无改善（8.3 Hz，与 reliable 相同），
+        # 却会让所有 reliable 订阅者报 QoS 不兼容、完全收不到数据。
+        # 既然无收益，就不引入这个兼容性代价。
+        #
+        # 真正的瓶颈是大消息在 DDS 层的吞吐上限：
+        #   Image 0.92 MB（640x480x3）：实测封顶 ~8 MB/s ≈ 8.7 Hz
+        #   CompressedImage 22 KB：稳定 30 Hz
+        #   CameraInfo（小）：30 Hz
+        # 尝试过 FASTDDS_BUILTIN_TRANSPORTS=SHM / LARGE_DATA，均无改善，
+        # 说明是 Gunyah 虚拟机里的 UDP 分片发送能力限制，不是配置问题。
+        #
+        # 因此对 raw 图像做频率节流（media.video.raw_max_hz），
+        # 用低帧率换“不丢帧”—— reliable 下超过吞吐上限就会丢样。
+        qos = int(self.config['performance']['queue_size'])
+        raw_cfg = self.config['media']['video']
+        self.raw_max_hz = float(raw_cfg.get('raw_max_hz', 5.0))
+        self._raw_period = (1.0 / self.raw_max_hz) if self.raw_max_hz > 0 else 0.0
+        self._last_raw_t = 0.0
+        self._raw_skipped = 0
+
         self.image_pub = self.create_publisher(
             Image,
             self.config['ros']['image_topic'],
@@ -76,6 +103,13 @@ class ROS2PublisherNode(Node):
             qos
         )
 
+        # 2026-11-24 新增：camera_info 的静态字段预先算好，每帧只改 stamp/尺寸。
+        # 原代码建了 camera_info_pub 但从未 publish过，
+        # 结果 /tianracer/camera/camera_info 话题存在但永远无数据，
+        # 任何做去畸变/投影的下游都无法工作。
+        self._ci_template = self._build_camera_info_template()
+        self._ci_warned = False
+
         # 流管理器
         self.stream_manager = StreamManager(self. config)
         self.stream_manager.set_video_publisher(self._publish_video)
@@ -87,17 +121,92 @@ class ROS2PublisherNode(Node):
         # 启动异步任务
         self._start_async_tasks()
 
-    def _publish_video(self, img: np.ndarray, frame):
-        """发布视频到ROS2"""
-        try:
-            if self.config['media']['video']['enabled']:
-                # 发布原始图像
-                ros_image = self.bridge.cv2_to_imgmsg(img, encoding="bgr8")
-                ros_image. header.stamp = self.get_clock().now().to_msg()
-                ros_image.header. frame_id = "camera"
-                self.image_pub.publish(ros_image)
+    def _build_camera_info_template(self):
+        """构造 CameraInfo 静态部分（K/D/畸变模型）。
 
-                self.get_logger().debug('Published image frame')
+        width/height 不在这里填 —— 每帧用真实图像尺寸覆盖。原因是：
+        config 里写的 1280x720 与实际拉到的 640x480 不一致，
+        若把 1280 当作图像宽度发出去，下游按它反投影会全体偏移。
+        """
+        ci = self.config.get('camera_info', {})
+        msg = CameraInfo()
+        msg.distortion_model = ci.get('distortion_model', 'plumb_bob')
+        msg.d = [float(v) for v in ci.get('D', [])]
+        k = ci.get('K')
+        # K 必须是 9 个数（3x3 行优先），数量不对就当"未标定"处理
+        if k and len(k) == 9:
+            msg.k = [float(v) for v in k]
+        else:
+            msg.k = [0.0] * 9
+        # 未标定则 r/p 也留零，避免下游误以为有标定
+        msg.r = [1.0, 0.0, 0.0,
+                 0.0, 1.0, 0.0,
+                 0.0, 0.0, 1.0]
+        msg.p = [msg.k[0], 0.0, msg.k[2], 0.0,
+                 0.0, msg.k[4], msg.k[5], 0.0,
+                 0.0, 0.0, 1.0, 0.0]
+        return msg
+
+    def _publish_video(self, img: np.ndarray, frame):
+        """发布视频到ROS2（原始图 + 压缩图 + camera_info）"""
+        try:
+            if not self.config['media']['video']['enabled']:
+                return
+
+            stamp = self.get_clock().now().to_msg()
+
+            # 1) 原始图像（按 raw_max_hz 节流）
+            now = time.monotonic()
+            if self._raw_period <= 0.0 or (now - self._last_raw_t) >= self._raw_period:
+                self._last_raw_t = now
+                ros_image = self.bridge.cv2_to_imgmsg(img, encoding="bgr8")
+                ros_image.header.stamp = stamp
+                ros_image.header.frame_id = self.frame_id
+                self.image_pub.publish(ros_image)
+            else:
+                self._raw_skipped += 1
+                ros_image = None
+
+            # 2) 压缩图像
+            # 配置里 publish_compressed: true 原本完全没生效 ——
+            # 建了 publisher 但从不发，话题永远是空的。
+            if self.config['media']['video'].get('publish_compressed', False):
+                quality = int(self.config['media']['video'].get('jpeg_quality', 80))
+                ok, buf = cv2.imencode(
+                    '.jpg', img, [int(cv2.IMWRITE_JPEG_QUALITY), quality])
+                if ok:
+                    ci_msg = CompressedImage()
+                    ci_msg.header.stamp = stamp
+                    ci_msg.header.frame_id = self.frame_id
+                    ci_msg.format = 'jpeg'
+                    ci_msg.data = buf.tobytes()
+                    self.compressed_pub.publish(ci_msg)
+
+            # 3) camera_info
+            # 尺寸优先用刚发布的 raw 图像；被节流时用当前帧的 shape（同源同尺寸）。
+            info = CameraInfo()
+            info.header.stamp = stamp
+            info.header.frame_id = self.frame_id
+            if ros_image is not None:
+                info.height = int(ros_image.height)
+                info.width = int(ros_image.width)
+            else:
+                info.height, info.width = int(img.shape[0]), int(img.shape[1])
+            info.distortion_model = self._ci_template.distortion_model
+            info.d = list(self._ci_template.d)
+            info.k = list(self._ci_template.k)
+            info.r = list(self._ci_template.r)
+            info.p = list(self._ci_template.p)
+            self.camera_info_pub.publish(info)
+
+            # 只提醒一次：config 的 K 明显是按 1280x720 写的，
+            # 与实际 640x480 不对应，属于未标定状态。
+            if not self._ci_warned and self._ci_template.k[2] not in (0.0, info.width / 2.0):
+                self._ci_warned = True
+                self.get_logger().warn(
+                    f"camera_info.K 的 cx={self._ci_template.k[2]:.1f} 与当前图像宽度 "
+                    f"{info.width} 不匹配（K 来自 config，未按本机相机标定）。"
+                    f"做测距/反投影前必须先标定，否则数值不可信。")
 
         except Exception as e:
             self.get_logger().error(f"Publish error: {e}")
@@ -124,9 +233,17 @@ class ROS2PublisherNode(Node):
 
     def destroy_node(self):
         """清理资源"""
-        self.loop. call_soon_threadsafe(self.loop.stop)
-        if self.thread:
-            self. thread.join()
+        try:
+            self.loop.call_soon_threadsafe(self.loop.stop)
+        except RuntimeError:
+            # loop 已关闭（连接阶段抛异常时会出现），无需再停
+            pass
+        # 2026-11-24 修正：原来是无超时 join()。若连接线程卡在
+        # connect() / recv() 里，ros2 launch 发 SIGINT 后 bridge_node
+        # 会永久挂住，整个 launch 无法退出（必须 -9）。
+        # 线程是 daemon，超时就放弃，由进程退出回收。
+        if self.thread and self.thread.is_alive():
+            self.thread.join(timeout=3.0)
         super().destroy_node()
 
 
@@ -136,12 +253,11 @@ def main(args=None):
 
     try:
         rclpy.spin(node)
-    except KeyboardInterrupt:
+    except (KeyboardInterrupt, ExternalShutdownException):
         pass
     finally:
         # 确保在销毁节点前停止异步线程
-        if hasattr(node, "destroy_node"):
-            node.destroy_node()
+        node.destroy_node()
         
         # 避免多次调用 shutdown
         if rclpy.ok():

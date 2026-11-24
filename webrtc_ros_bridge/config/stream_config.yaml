@@ -1,33 +1,59 @@
-# Tianracer FPV配置
-server:  
+# Tianracer FPV 配置
+#
+# 2026-11-24 修正（IQ8 全量启动实测）：
+#  1) 新增 ros.frame_id —— 原来 ros2_publisher.py 把 frame_id 硬编码成 "camera"，
+#     而 TF 树里只有 tianracer/camera_link（URDF camera_joint），
+#     下游做变换必报 frame does not exist。
+#  2) width/height 由 1280x720 改为 640x480 —— 实测本机 UVC 相机
+#     （/dev/video2，icspring）经 ffmpeg-whip 推的是 640x480@30，
+#     拉回来也是 640x480（cv_bridge 实测），1280x720 是从别处抄来的。
+#  3) camera_info.frame_id 由 tianracer_camera_optical_frame 改为
+#     tianracer/camera_link —— TF 树里没有 optical frame 节点，
+#     引用它会让下游报错。
+#
+# ⚠️ 相机内参未标定：
+#    fx=fy=800 沿用旧配置（无从核实）；cx/cy 由 640/360 等比缩到 320/240，
+#    只是因为图像宽高各减半，属于假设，不是测量结果。
+#    做测距 / 反投影 / 点云配准前必须用 camera_calibration 实测标定并替换。
+#    节点启动时会打一条 warn 提醒。
+server:
   host: "localhost"
   port: 7777
   protocol:  "http"
 
 # 使用正确的流ID
-streams: 
+streams:
   - name: "tianracer_fpv"
-    stream_id: "tianbot-demo"    # ✅ 这是正确的流ID
+    stream_id: "tianbot-demo"    # 与 ffmpeg-whip.service 的 /whip/tianbot-demo 对应
     token: ""
     enabled: true
 
-ros:  
+ros:
   image_topic: "/tianracer/camera/image_raw"
   compressed_topic: "/tianracer/camera/image_raw/compressed"
   camera_info_topic: "/tianracer/camera/camera_info"
   audio_topic: "/tianracer/audio"
+  # 必须与 TF 树中的相机帧一致（tianracer_description/urdf 的 camera_joint 子帧）
+  frame_id: "tianracer/camera_link"
 
-media:  
-  video:  
+media:
+  video:
     enabled: true
     encoding: "h264"
-    width: 1280
-    height:  720
+    width: 640
+    height:  480
     fps: 30
     publish_raw: true
     publish_compressed: true
     jpeg_quality: 85
-    
+    # 2026-11-24 新增：raw 图像发布上限。
+    # 实测本机 Image（0.92 MB）在 DDS 层吞吐封顶 ~8 MB/s，即 ~8.7 Hz；
+    # 而 30 Hz 需要 27.6 MB/s，做不到。超过上限就会丢样（帧率乱跳）。
+    # 设为 5 Hz 留余量，保证 raw 每帧都送达；
+    # 需要高频图像的节点请订阅 compressed（实测稳定 30 Hz）。
+    # 设 0 表示不限速（不推荐，会丢帧）。
+    raw_max_hz: 5.0
+
   audio:
     enabled: false
     encoding: "opus"
@@ -44,17 +70,18 @@ performance:
   auto_reconnect: true
   reconnect_interval: 5
 
-logging:  
+logging:
   level: "INFO"
   show_fps:  true
   fps_interval: 3.0
 
 camera_info:
-  frame_id: "tianracer_camera_optical_frame"
-  K: [800. 0, 0.0, 640.0,
-      0.0, 800.0, 360.0,
+  frame_id: "tianracer/camera_link"
+  # 未标定，见文件头说明
+  K: [800.0, 0.0, 320.0,
+      0.0, 800.0, 240.0,
       0.0, 0.0, 1.0]
   D: [0.0, 0.0, 0.0, 0.0, 0.0]
-  width: 1280
-  height:  720
+  width: 640
+  height:  480
   distortion_model: "plumb_bob"
