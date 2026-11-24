@@ -128,6 +128,12 @@ protected:
 			{
 				while(1)
 				{
+					// 内层等数据的循环也必须看 rclcpp::ok()：
+					// 否则雷达断连时 recvfrom 会永久阻塞，Ctrl-C 也退不出来
+					if (!rclcpp::ok())
+					{
+						break;
+					}
 					if(j == 12)
 					{
 						unsigned int len = sizeof(clent_addr);
@@ -178,6 +184,13 @@ protected:
 					{
 						break;
 					}
+				}   // 内层 while(1)
+
+				// 内层因 rclcpp::ok() 为 false 而退出时，直接结束外层循环，
+				// 好让下面的 close(sockfd) 有机会执行
+				if (!rclcpp::ok())
+				{
+					break;
 				}
 			}
             
@@ -226,7 +239,33 @@ protected:
 				}
 
 				scan_pub->publish(scan);
-				RCLCPP_INFO(get_logger(), "New topic %s published, total data points: %d", output_topic.c_str(), num_readings);
+
+				// 2026-11-24 修正：本条日志原本是 RCLCPP_INFO，每帧一行。
+				// 雷达 30 Hz 时每秒刷 30 行（50 秒约 1500 行），把 launch 终端
+				// 其余 8 个节点的日志全部冲掉，连 Ctrl-C 后是否干净都看不见。
+				//
+				// 改为：
+				//   首帧  -> INFO，只打一次，用来确认链路通了（保留诊断价值）
+				//   后续  -> DEBUG，默认不显示；排查时需要完整帧流可加：
+				//            ros2 launch ... --ros-args --log-level debug
+				// 不用 INFO_ONCE 是因为想保留累计帧数，便于判断是否卡顿。
+				if (!first_scan_published_)
+				{
+					first_scan_published_ = true;
+					RCLCPP_INFO(get_logger(),
+						"First scan published on %s, total data points: %d "
+						"(后续每帧降为 DEBUG 级别，避免 30 Hz 刷屏)",
+						output_topic.c_str(), num_readings);
+				}
+				else
+				{
+					// DEBUG 里带累计帧数与扫描周期，开 debug 排障时能直接看出卡顿
+					++scan_count_;
+					RCLCPP_DEBUG(get_logger(),
+						"New topic %s published, total data points: %d, frame #%lu, duration: %.3fs",
+						output_topic.c_str(), num_readings,
+						(unsigned long)scan_count_, duration);
+				}
 				scan_vec.clear();
 				scan_vec_ready = 0;
 			}
@@ -238,6 +277,10 @@ private:
     string hostip, sensorip, port, frame_id, output_topic,scanfreq,filter,laser_enable,scan_range_start,scan_range_stop;
     int resolution=25, scan_vec_ready=0, angle_offset;
     bool inverted;
+    // 2026-11-24 新增：首帧控制标志。首帧打 INFO 确认链路，后续降为 DEBUG。
+    bool first_scan_published_ = false;
+    // 累计发布帧数，仅用于 DEBUG 日志（开 debug 时能看出是否卡顿）
+    unsigned long scan_count_ = 0;
     rclcpp::Publisher<sensor_msgs::msg::LaserScan>::SharedPtr scan_pub;
     rclcpp::Time scan_begin, scan_end;
     struct sockaddr_in ser_addr, clent_addr; 
@@ -251,8 +294,24 @@ int main(int argc, char **argv)
 {
 	rclcpp::init(argc, argv);
 	rclcpp::Rate rate(30); 
+
+	// 注意：lakibeam1_scan 的构造函数里调了 scan_publish()，那是一个
+	// while (rclcpp::ok()) 阻塞循环，所以 make_shared 返回时就已经跑完整个
+	// 采集过程了，下面的 spin() 在正常路径下根本执行不到。
+	//
+	// 但收到 SIGINT 时，信号处理器会先调 rclcpp::shutdown()，context 失效，
+	// 阻塞循环退出、构造函数返回，然后才轮到 spin()。此时 spin() 内部要建
+	// wait set / guard condition，会抛：
+	//   RCLError: failed to create guard condition:
+	//   the given context is not valid ... rcl_shutdown() was called
+	// 然后 abort（exit -6）。表现为「优雅退出 100% 崩溃」。
+	//
+	// 所以 spin 前必须判 ok()。重复调 shutdown() 本身是安全的。
 	auto node = make_shared<lakibeam1_scan>();
-	rclcpp::spin(node);
+	if (rclcpp::ok())
+	{
+		rclcpp::spin(node);
+	}
 	rclcpp::shutdown();	
 
 	return 0;
