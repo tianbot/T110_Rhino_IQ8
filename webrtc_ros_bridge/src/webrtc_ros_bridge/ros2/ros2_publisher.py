@@ -110,6 +110,14 @@ class ROS2PublisherNode(Node):
         self._ci_template = self._build_camera_info_template()
         self._ci_warned = False
 
+        # 2026-11-24 新增：退出闸门。
+        # 实测问题：SIGINT 后异步线程仍在回调 _publish_video，
+        # 而主线程已开始 destroy_node()，于是 publish() 报
+        #   [ERROR] Publish error: cannot use Destroyable because destruction was requested
+        # 这是一条假 ERROR（实际已经退了），但会污染日志、干扰「ERROR=0」判据。
+        # 在 destroy 里先置位，回调看到就立即返回。
+        self._shutting_down = False
+
         # 流管理器
         self.stream_manager = StreamManager(self. config)
         self.stream_manager.set_video_publisher(self._publish_video)
@@ -149,6 +157,9 @@ class ROS2PublisherNode(Node):
 
     def _publish_video(self, img: np.ndarray, frame):
         """发布视频到ROS2（原始图 + 压缩图 + camera_info）"""
+        # 退出期直接丢弃，避免在 destroy 后 publish 报假 ERROR
+        if self._shutting_down:
+            return
         try:
             if not self.config['media']['video']['enabled']:
                 return
@@ -233,6 +244,10 @@ class ROS2PublisherNode(Node):
 
     def destroy_node(self):
         """清理资源"""
+        # 先关闸门：让异步线程正在进行的回调立即返回，
+        # 否则会报 cannot use Destroyable because destruction was requested
+        self._shutting_down = True
+
         try:
             self.loop.call_soon_threadsafe(self.loop.stop)
         except RuntimeError:
