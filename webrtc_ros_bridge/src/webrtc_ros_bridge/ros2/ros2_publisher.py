@@ -157,8 +157,17 @@ class ROS2PublisherNode(Node):
 
     def _publish_video(self, img: np.ndarray, frame):
         """发布视频到ROS2（原始图 + 压缩图 + camera_info）"""
-        # 退出期直接丢弃，避免在 destroy 后 publish 报假 ERROR
-        if self._shutting_down:
+        # 退出期直接丢弃。
+        #
+        # 2026-11-24 第二轮修正：除了自己置的 _shutting_down，还必须看
+        # rclpy.ok()。原因（实测）：SIGINT 时 rclpy 的 signal handler 会先
+        # rclpy.shutdown()，而主线程的 spin 还要过一会儿才返回、才进
+        # destroy_node()。这段空白期里异步线程继续 publish，每条都会报：
+        #   [ERROR] Publish error: Failed to publish:
+        #           publisher's context is invalid, at ./src/rcl/publisher.c:423
+        # 实测 30 秒运行后 Ctrl-C，刷了 175 条这种 ERROR（双倍，因为
+        # 日志本身也想发 rosout，也跟着失败），把退出过程完全淹没。
+        if self._shutting_down or not rclpy.ok():
             return
         try:
             if not self.config['media']['video']['enabled']:
@@ -219,8 +228,11 @@ class ROS2PublisherNode(Node):
                     f"{info.width} 不匹配（K 来自 config，未按本机相机标定）。"
                     f"做测距/反投影前必须先标定，否则数值不可信。")
 
-        except Exception as e:
-            self.get_logger().error(f"Publish error: {e}")
+        except Exception as e:  # noqa: BLE001
+            # context 失效后不要再打日志：logger 自己也要发 rosout，
+            # 会再失败一次，变成双倍刷屏（实测）。
+            if rclpy.ok() and not self._shutting_down:
+                self.get_logger().error(f"Publish error: {e}")
 
     def _run_async_loop(self):
         """在独立线程中运行异步事件循环"""
@@ -267,9 +279,19 @@ def main(args=None):
     node = ROS2PublisherNode()
 
     try:
-        rclpy.spin(node)
+        # 2026-11-24 修正：spin 前判 ok()，并捕 RCLError。
+        # 与 cmd_vel_to_ackermann_drive / lakibeam1_scan 同一类退出时序问题。
+        if rclpy.ok():
+            rclpy.spin(node)
     except (KeyboardInterrupt, ExternalShutdownException):
         pass
+    except Exception as exc:  # noqa: BLE001
+        # SIGINT 时 context 可能已失效，spin 内部会抛 RCLError
+        # （failed to initialize wait set ... context is not valid）。
+        # 这里不区分具体类型，因为退出期的任何异常都不应该影响退出码 ——
+        # 但要把非退出期的情况区分出来，所以判 ok()。
+        if rclpy.ok():
+            node.get_logger().error(f"bridge spin failed: {exc}")
     finally:
         # 确保在销毁节点前停止异步线程
         node.destroy_node()

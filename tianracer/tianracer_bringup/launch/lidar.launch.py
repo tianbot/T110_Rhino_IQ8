@@ -2,7 +2,7 @@ import os
 
 from ament_index_python.packages import get_package_share_directory
 from launch import LaunchDescription
-from launch.actions import IncludeLaunchDescription
+from launch.actions import DeclareLaunchArgument, IncludeLaunchDescription
 from launch.launch_description_sources import PythonLaunchDescriptionSource
 from launch.substitutions import LaunchConfiguration
 
@@ -16,8 +16,20 @@ def generate_launch_description():
         'namespace',
         default = '',
     )
+    # 2026-11-24 新增：日志级别透传。
+    # 雷达驱动默认 info（每帧不打印），log_level:=debug 可看每帧详情。
+    # 不能用 `ros2 launch ... --ros-args --log-level debug`，
+    # ros2 launch 不认识 --ros-args（实测报 unrecognized arguments）。
+    log_level = LaunchConfiguration(
+        'log_level',
+        default = 'info',
+    )
 
     ld = LaunchDescription()
+    ld.add_action(DeclareLaunchArgument(
+        'log_level', default_value='info',
+        description='雷达节点日志级别（info / debug）'))
+
     # 2D Lidar
     if "rplidar" in lidar:
         ld.add_action(IncludeLaunchDescription(
@@ -34,7 +46,8 @@ def generate_launch_description():
                 get_package_share_directory("tianracer_bringup"),
                 'launch','includes','lidar', 'richbeam_lidar.launch.py')),
                 launch_arguments={'namespace': namespace,
-                                  'frame_id': [namespace, "/laser"]
+                                  'frame_id': [namespace, "/laser"],
+                                  'log_level': log_level
                                   }.items(),
             ))
     elif "oradar_lidar" in lidar:

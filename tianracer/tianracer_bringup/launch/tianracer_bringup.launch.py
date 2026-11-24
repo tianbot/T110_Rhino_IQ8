@@ -24,8 +24,22 @@ def generate_launch_description():
         description='机器人命名空间，默认取环境变量 TIANBOT_NAME（ros2env.sh 里是 tianracer）',
     )
 
+    # 2026-11-24 新增：雷达日志级别，单独一个参数。
+    # 为什么叫 lidar_log_level 而不是 log_level：
+    #   tianracer_core.launch.py 自己也有 log_level（同时作用于 tianbot_core
+    #   和 ekf）。如果共用一个名字，一旦设 debug，底盘和 EKF 会输出海量
+    #   DEBUG，反而更难看清。雷达排查和底盘排查不是同一件事。
+    # 用法：ros2 launch ... lidar_log_level:=debug
+    lidar_log_level = LaunchConfiguration('lidar_log_level')
+    declare_lidar_log_level_cmd = DeclareLaunchArgument(
+        'lidar_log_level',
+        default_value='info',
+        description='雷达节点日志级别。info=每帧不打印；debug=打印每帧帧号/周期',
+    )
+
     return LaunchDescription([
         declare_namespace_cmd,
+        declare_lidar_log_level_cmd,
 
         # chassis driver
         # 注意：base_footprint->base_link / base_link->imu|laser|camera
@@ -65,7 +79,8 @@ def generate_launch_description():
                 get_package_share_directory("tianracer_bringup"),
                 'launch', 'lidar.launch.py')),
             launch_arguments=[
-                ('namespace', namespace)
+                ('namespace', namespace),
+                ('log_level', lidar_log_level),
             ]
         ),
         

@@ -28,6 +28,14 @@ def generate_launch_description():
     scan_range_start = LaunchConfiguration('scan_range_start')  # <!--雷达扫描起始角度，范围：45~315-->
     scan_range_stop = LaunchConfiguration('scan_range_stop')    # <!--雷达扫描结束角度，范围：45~315，结束角度必须大于起始角度-->
     sensorip = LaunchConfiguration('sensorip')
+    # 2026-11-24 新增：日志级别可调。
+    # 上一版把每帧的 "New topic ... published" 从 INFO 降到了 DEBUG，
+    # 默认看不到。排查雷达卡顿/丢帧时需要临时开回来。
+    # 用法：
+    #   ros2 launch tianracer_bringup lidar.launch.py namespace:=tianracer log_level:=debug
+    # 注意：不能用 `ros2 launch ... --ros-args --log-level debug`，
+    #       ros2 launch 不认识 --ros-args，会报 unrecognized arguments（实测）。
+    log_level = LaunchConfiguration('log_level')
 
     declare_namespace_cmd =  DeclareLaunchArgument(
         "namespace",
@@ -90,6 +98,11 @@ def generate_launch_description():
     'sensorip',
     default_value='192.168.198.2',
     )
+    declare_log_level_cmd = DeclareLaunchArgument(
+    'log_level',
+    default_value='info',
+    description='雷达节点日志级别。debug 可看到每帧发布详情（帧号/周期）',
+    )
 
     richbeam_lidar_node0 = Node(
         package='lakibeam1',
@@ -110,6 +123,8 @@ def generate_launch_description():
             'scan_range_start':scan_range_start,
             'scan_range_stop':scan_range_stop
         }],
+        # 日志级别由 log_level 参数控制（默认 info，没有 DEBUG 刷屏）
+        arguments=['--ros-args', '--log-level', log_level],
         # output='screen'
     )
 
@@ -130,6 +145,7 @@ def generate_launch_description():
     ld.add_action(declare_scan_range_start_cmd)
     ld.add_action(declare_scan_range_stop_cmd)
     ld.add_action(declare_sensorip_cmd)
+    ld.add_action(declare_log_level_cmd)
     ld.add_action(richbeam_lidar_node0)
     # ld.add_action(richbeam_lidar_node1)
     # ld.add_action(rviz_node)

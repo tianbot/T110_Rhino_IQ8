@@ -8,6 +8,14 @@ import math
 from geometry_msgs.msg import Twist
 from ackermann_msgs.msg import AckermannDrive
 
+# 2026-11-24：RCLError 只存在于私有模块，且是 RuntimeError 子类。
+# 降级到 RuntimeError 是为了 rclpy 小版本差异不会让节点起不来；
+# 代价是降级后捕获面变宽（比崩溃退出好）。
+try:
+    from rclpy._rclpy_pybind11 import RCLError  # noqa: F401
+except ImportError:  # pragma: no cover
+    RCLError = RuntimeError
+
 class CmdVelToAckermann(Node):
     def __init__(self):
         super().__init__('cmd_vel_to_ackermann_drive')
@@ -84,8 +92,19 @@ def main(args=None):
     rclpy.init(args=args)
     node = CmdVelToAckermann()
     try:
-        rclpy.spin(node)
+        # 2026-11-24 修正：spin 前判 ok()。
+        # 与雷达 C++ 节点（lakibeam1_scan.cpp）的修法一致：
+        # SIGINT 时 rclpy 的 signal handler 可能先把 context shutdown 掉，
+        # 之后再调 spin 就会在 WaitSet 初始化时抛 RCLError：
+        #   failed to initialize wait set: the given context is not valid
+        # 该异常不是 KeyboardInterrupt，原来会直接逸出，进程以 exit code 1 死，
+        # launch 日志里就是一条假 ERROR（“process has died”）。
+        if rclpy.ok():
+            rclpy.spin(node)
     except (KeyboardInterrupt, ExternalShutdownException):
+        pass
+    except RCLError:
+        # context 已失效，属正常退出路径（同上）
         pass
     finally:
         # 2026-11-24 修正：Ctrl-C 时 SIGINT 常常延迟到 destroy_node() 内部
