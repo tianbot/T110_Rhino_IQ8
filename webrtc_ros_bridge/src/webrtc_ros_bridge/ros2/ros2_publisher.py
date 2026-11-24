@@ -122,6 +122,25 @@ class ROS2PublisherNode(Node):
         self.stream_manager = StreamManager(self. config)
         self.stream_manager.set_video_publisher(self._publish_video)
 
+        # 2026-11-24 新增：建流握手期降噪。
+        #
+        # WHEP 拉流是「半途接入」：bridge 连上时 live777 已在推 P 帧，
+        # 而 SPS/PPS 只在 IDR 前发过一次。于是收到第一个 IDR 之前，
+        # 每收到一个 slice 就打两行：
+        #   [h264 @ ...] non-existing PPS 0 referenced
+        #   [h264 @ ...] decode_slice_header error
+        #
+        # 实测：一次运行的 45 条 h264 错误全部集中在 bridge 启动后的头几秒
+        # （日志第 51~95 行），之后彻底消失，图像正常（抽帧 3/3 成功）。
+        # 所以这不是故障，是握手的必然产物。
+        #
+        # 做法：握手期把 FFmpeg 日志压到 FATAL，收到第一帧后恢复 ERROR。
+        self._stream_ready = False
+        self._stream_manager_decoder = getattr(self.stream_manager, 'decoder', None)
+        if self._stream_manager_decoder is not None and hasattr(
+                self._stream_manager_decoder, 'suppress_handshake_noise'):
+            self._stream_manager_decoder.suppress_handshake_noise()
+
         # 异步事件循环
         self.loop = asyncio.new_event_loop()
         self.thread = None
@@ -174,6 +193,17 @@ class ROS2PublisherNode(Node):
                 return
 
             stamp = self.get_clock().now().to_msg()
+
+            # 2026-11-24 新增：第一帧成功解出 -> 握手完成，恢复 ERROR 级别，
+            # 让后续真解码故障可见。只做一次。
+            if not self._stream_ready:
+                self._stream_ready = True
+                if self._stream_manager_decoder is not None and hasattr(
+                        self._stream_manager_decoder, 'mark_stream_ready'):
+                    self._stream_manager_decoder.mark_stream_ready()
+                self.get_logger().info(
+                    f'首帧解码成功 ({img.shape[1]}x{img.shape[0]})，'
+                    f'已恢复 FFmpeg 错误日志（握手期降噪结束）')
 
             # 1) 原始图像（按 raw_max_hz 节流）
             now = time.monotonic()

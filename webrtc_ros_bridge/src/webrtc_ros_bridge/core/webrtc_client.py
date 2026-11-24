@@ -2,11 +2,33 @@
 WebRTC客户端封装，负责与媒体服务器建立连接并接收流
 """
 import asyncio
+import sys
 import aiohttp
 from typing import Optional, Callable
 from aiortc import RTCPeerConnection, RTCSessionDescription, MediaStreamTrack
 import json
 from urllib.parse import urljoin
+
+# 2026-11-24 修正：强制行缓冲，否则本文件 35 处 print 会全部延后到进程退出。
+#
+# 实测现象：ros2 launch 把节点 stdout 重定向到管道，此时 Python 的
+# sys.stdout.isatty() = False、line_buffering = False，走块缓冲（4~8KB）。
+# 后果（真实日志）：
+#   第 52 行 [INFO] 首帧解码成功          时间戳 1795514793.416
+#   第 53~59 行 signal_handler(SIGINT)    时间戳 1795514822.730
+#   第 60~76 行 📗 正在连接到流 / 📤 发送SDP Offer / 🎥 开始接收视频帧
+#                                                  ↑ 这些实际发生在 793 之前，却排在 822 之后
+# 也就是 **WebRTC 连接过程的日志全部堆到 Ctrl-C 之后才刷出**，
+# 排查连接问题时会被彻底误导（看起来像“退出时才去连流”）。
+#
+# 加一行 reconfigure 即可。不改成 ROS logger 的原因：
+#   - 本类是纯 asyncio 类，不持有 rclpy node
+#   - 这些 emoji 日志经 launch 捕获后已经带上 [bridge_node-N] 前缀，
+#     和 logger 输出在终端上无差别
+#   - 保留现有的 emoji 风格，与样板车输出一致，便于对照
+# （技术债：若将来重构，应统一改为注入 logger 回调）
+if hasattr(sys.stdout, "reconfigure"):
+    sys.stdout.reconfigure(line_buffering=True)
 
 # RtcpPsfbPacket 在较新版本 aiortc 中提供；老版本可能没有
 try:
