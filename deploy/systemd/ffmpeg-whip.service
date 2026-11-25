@@ -6,7 +6,7 @@ Wants=live777.service
 
 [Service]
 Type=simple
-# /dev/video2 = icspring UVC 相机（video0 被 AidLux cam-server 占用）
+# /dev/video2 = UVC 相机（video0 可能被系统服务占用）
 # 参数与 RDK 版本一致：640x480@30, x264 baseline CBR 800k, 零延迟调优
 #
 # 2026-11-24 修正：加 repeat-headers=1。
