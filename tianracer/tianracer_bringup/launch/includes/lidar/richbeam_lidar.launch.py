@@ -9,8 +9,12 @@ from launch_ros.actions import Node
 from launch.substitutions import TextSubstitution
 
 default_namespace = os.environ.get("TIANBOT_NAME", "")
-default_namespace = f"" if default_namespace == ' ' or default_namespace =='/' else default_namespace
-default_frame_id = f"laser" if default_namespace ==  '' else f"{default_namespace}/laser"
+# 2026-11-25 修正：原来比较的是 ' '（一个空格），不是 ''（空串）。
+# TIANBOT_NAME 未设或设为空串时，这个分支永远不会命中，
+# 于是 default_namespace 保持 ''，下面的 default_frame_id 也恰好是 'laser'（碰巧对）。
+# 但若有人把 TIANBOT_NAME 设成单个空格，行为就不确定。统一按空串判。
+default_namespace = "" if default_namespace.strip() in ('', '/') else default_namespace
+default_frame_id = "laser" if default_namespace == '' else f"{default_namespace}/laser"
 
 def generate_launch_description():
     namespace = LaunchConfiguration('namespace')
