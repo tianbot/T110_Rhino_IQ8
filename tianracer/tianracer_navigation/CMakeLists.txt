@@ -47,6 +47,8 @@ install(DIRECTORY launch
 )
 install(PROGRAMS 
   script/cmd_vel_to_ackermann_drive.py
+
+  script/cmd_vel_to_ackermann_safe.py
   script/multi_goals.py
   script/wall_following.py
   script/ackermann_convert_drive.py

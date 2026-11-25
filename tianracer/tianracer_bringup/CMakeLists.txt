@@ -24,7 +24,7 @@ endif()
 
 ## Specify additional locations of header files
 ## Your package locations should be listed before other locations
-install(DIRECTORY launch param
+install(DIRECTORY launch param rviz_cfg
   DESTINATION share/${PROJECT_NAME}
 )
 

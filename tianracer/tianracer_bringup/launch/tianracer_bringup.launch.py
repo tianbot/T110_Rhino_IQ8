@@ -4,6 +4,7 @@ from launch import LaunchDescription
 from launch.actions import DeclareLaunchArgument, IncludeLaunchDescription
 from launch.launch_description_sources import PythonLaunchDescriptionSource
 from launch.substitutions import LaunchConfiguration
+from launch.conditions import IfCondition
 from launch_ros.actions import Node
 
 default_namespace = os.environ.get("TIANBOT_NAME", "")
@@ -37,9 +38,36 @@ def generate_launch_description():
         description='雷达节点日志级别。info=每帧不打印；debug=打印每帧帧号/周期',
     )
 
+    # 2026-11-25 新增：是否起 cmd_vel->ackermann 转换器。
+    #
+    # 为什么需要这个开关：
+    #   本文件末尾的 twist_to_ackermann（cmd_vel_to_ackermann_drive.py）
+    #   和 nav2.launch.py 自带的 cmd_vel_to_ackermann_safe.py 会同时订阅
+    #   cmd_vel、同时发布 ackermann_cmd。实测两者共存时
+    #   `/tianracer/ackermann_cmd` 的 Publisher count = 2。
+    #
+    #   后果：本文件这个转换器**没有看门狗**，定时器每 20 ms 重发最后
+    #   一条速度，会持续覆盖 safe 版发出的零速。导航中一旦取消/中断，
+    #   车不会停。
+    #
+    # 用法（建图/导航都推荐）：
+    #   ros2 launch tianracer_bringup tianracer_bringup.launch.py \
+    #     use_converter:=false
+    #   让 nav2.launch.py 的 safe 转换器单独工作。
+    #
+    # 默认仍为 true，保持向后兼容（单独测底盘、键盘遥控时用）。
+    use_converter = LaunchConfiguration('use_converter')
+    declare_use_converter_cmd = DeclareLaunchArgument(
+        'use_converter', default_value='true',
+        description='是否起内置 cmd_vel->ackermann 转换（无看门狗）。'
+                    '与 nav2.launch.py 同时用时必须设 false，'
+                    '否则 ackermann_cmd 会有 2 个 publisher 且失去停车保护',
+    )
+
     return LaunchDescription([
         declare_namespace_cmd,
         declare_lidar_log_level_cmd,
+        declare_use_converter_cmd,
 
         # chassis driver
         # 注意：base_footprint->base_link / base_link->imu|laser|camera
@@ -164,6 +192,7 @@ def generate_launch_description():
             name='twist_to_ackermann',
             namespace=namespace,
             output='screen',
+            condition=IfCondition(use_converter),
         )
 
     ])

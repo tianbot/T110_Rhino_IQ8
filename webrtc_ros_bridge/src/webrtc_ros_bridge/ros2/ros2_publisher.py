@@ -74,7 +74,7 @@ class ROS2PublisherNode(Node):
         #   CompressedImage 22 KB：稳定 30 Hz
         #   CameraInfo（小）：30 Hz
         # 尝试过 FASTDDS_BUILTIN_TRANSPORTS=SHM / LARGE_DATA，均无改善，
-        # 说明是 Gunyah 虚拟机里的 UDP 分片发送能力限制，不是配置问题。
+        # 说明是虚拟机环境的 UDP 分片发送能力限制，不是配置问题。
         #
         # 因此对 raw 图像做频率节流（media.video.raw_max_hz），
         # 用低帧率换“不丢帧”—— reliable 下超过吞吐上限就会丢样。

@@ -78,7 +78,7 @@ def generate_launch_description():
 
     # video_device 允许覆盖 yaml 里的 /dev/video0。
     # 板上 /dev/video0 可能被系统服务占用，实际可用的相机是 /dev/video2，
-    # 所以板上启动时传 video_device:=/dev/video2。
+    # 所以 IQ8 启动时传 video_device:=/dev/video2。
     declare_video_device_cmd = DeclareLaunchArgument(
         'video_device',
         default_value='/dev/video0',

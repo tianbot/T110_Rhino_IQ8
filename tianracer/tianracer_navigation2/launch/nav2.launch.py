@@ -7,6 +7,7 @@ from launch.actions import IncludeLaunchDescription
 from launch.launch_description_sources import PythonLaunchDescriptionSource
 from launch.substitutions import LaunchConfiguration
 from launch.conditions import IfCondition
+from launch_ros.actions import Node
 
 default_namespace = os.environ.get("TIANBOT_NAME", "")
 default_namespace = f"" if default_namespace == '' or default_namespace =='/' else default_namespace
@@ -26,6 +27,13 @@ def generate_launch_description():
     use_namespace = LaunchConfiguration('use_namespace', default='true')
     use_map = LaunchConfiguration('use_map', default='tianbotoffice_602')
     use_planner = LaunchConfiguration('use_planner', default='navfn_dwb')
+    # 2026-11-23 新增：cmd_vel -> ackermann_cmd 转换。默认开启。
+    # 没有它，Nav2 输出的 cmd_vel 没有任何订阅者，车轮不会动（B12）。
+    use_ackermann_convert = LaunchConfiguration('use_ackermann_convert', default='true')
+    # 轴距：URDF 前转向铰链 x=0.261 m（baseline 实测标定 0.255，差 2.3%）
+    wheelbase = LaunchConfiguration('wheelbase', default='0.261')
+    # 速度上限：与 desired_linear_vel 互为兜底。T110 首跑 0.10~0.15
+    max_speed = LaunchConfiguration('max_speed', default='0.3')
 
     # https://answers.ros.org/question/358655/ros2-concatenate-string-to-launchargument/
     namespace = LaunchConfiguration(
@@ -49,6 +57,13 @@ def generate_launch_description():
             DeclareLaunchArgument('use_rviz', default_value='True', description='Whether to start RVIZ'),
             DeclareLaunchArgument('map',default_value = map_dir,description = 'Full path to map file to load'),
             DeclareLaunchArgument('params_file',default_value = param_dir,description = 'Full path to param file to load'),
+            DeclareLaunchArgument('use_ackermann_convert', default_value='true',
+                                  description='Start cmd_vel -> ackermann_cmd converter ' +
+                                              '(required for ackermann base, see B12)'),
+            DeclareLaunchArgument('wheelbase', default_value='0.261',
+                                  description='Wheelbase in meters (URDF: 0.261)'),
+            DeclareLaunchArgument('max_speed', default_value='0.3',
+                                  description='Hard speed cap for the converter (m/s)'),
             
             IncludeLaunchDescription(
                 PythonLaunchDescriptionSource([nav2_launch_file_dir,'/bringup_launch.py']),
@@ -60,6 +75,32 @@ def generate_launch_description():
                     'use_sim_time':use_sim_time,
                     'params_file':param_dir
                 }.items(),
+            ),
+
+            # cmd_vel -> ackermann_cmd
+            # 为什么需要：controller_server/velocity_smoother 发 Twist，
+            # 底盘吃 AckermannDrive。原工程里 nav2.launch.py 没有这个转换，
+            # 导致 /tianracer/cmd_vel 有 5 个 publisher、0 个 subscriber。
+            # 不用现成的两个转换节点，它们会放大速度（0.15 -> 0.5/0.8）
+            # 且 wheelbase 默认 1.0（实际 0.261），详见脚本头部注释。
+            Node(
+                package='tianracer_navigation',
+                executable='cmd_vel_to_ackermann_safe.py',
+                name='cmd_vel_to_ackermann_safe',
+                namespace=namespace,
+                output='screen',
+                condition=IfCondition(use_ackermann_convert),
+                parameters=[{
+                    'twist_cmd_topic': 'cmd_vel',
+                    'ackermann_cmd_topic': 'ackermann_cmd',
+                    'wheelbase': wheelbase,
+                    'max_speed': max_speed,
+                    'v_floor': 0.05,
+                    'max_steer': 0.45,
+                    'watchdog_s': 0.3,
+                    'rate_hz': 50.0,
+                    'use_sim_time': use_sim_time,
+                }],
             ),
             
             IncludeLaunchDescription(
